@@ -1,0 +1,680 @@
+-- Muha v3.1 — 2 типа угроз (LOOPBRING жёлтый / FLING синий), Anti Hit только против читов, Anti-Fling v2
+-- Версия без хуков __namecall / __index / Kick (они вызывали кики античита игры).
+if not game:IsLoaded() then game.Loaded:Wait() end
+if getgenv then
+    local g = getgenv()
+    if g.MuhaLoaded then
+        warn("[Muha] already running")
+        return
+    end
+    g.MuhaLoaded = true
+end
+
+task.spawn(function()
+----------------------------------------------------------------
+-- SETTINGS
+----------------------------------------------------------------
+local TP_THRESHOLD = 12
+local DANGER_THRESHOLD = 7
+local WINDOW_T = 0.5
+local WINDOW_DIST = 35
+local DANGER_WINDOW_DIST = 16
+local NEAR_RADIUS = 18
+local NEAR_THRESHOLD = 9
+local NEAR_WINDOW_DIST = 22
+local ATTACK_TP_THRESHOLD = 25
+local ATTACK_WINDOW_DIST = 70
+local OWN_MOVE_WINDOW = 0.3
+local HOLD_TIME = 0.3
+local DANGER_RADIUS = 60
+local DANGER_DROP = 15
+local VOID_DROP = 60
+local VERTICAL_TP_LIMIT = 30
+local LOOP_WINDOW = 2
+local LOOP_COUNT = 3
+local LOCK_TIME = 3
+local SPAWN_GRACE = 0.6
+local DEATH_GRACE = 1.5
+local LOW_HP = 0.25
+local PAUSE_TIME = 2
+local FLING_VEL = 150
+local ATTACK_FLING_VEL = 600
+local HIGH_VEL_LIMIT = 200
+local FLING_DV = 110
+local FLING_DV_HARD = 250
+local FLING_SPIN_SELF = 30
+
+local INVIS_KEY = Enum.KeyCode.G
+local FLY_KEY = Enum.KeyCode.V
+local INVIS_PAUSE = 3
+local ATTACK_GRACE = 0.6
+local ATTACK_OWN_WINDOW = 1.2
+local ATTACK_VOID_WINDOW = 1.5
+local ATTACK_OWN_MAX_JUMP = 60
+local FLY_MAX_JUMP = 60
+
+local FAR_DIST = 120
+local TP_RADIUS = 20
+local TP_MARGIN = 1.5
+local TP_LAND_DIST = 12
+local TP_FAR_BEFORE = 14
+local FLING_RADIUS = 14
+local AWAY_DIST = 100
+
+local EXTREME_LOW = -5000
+local EXTREME_HIGH = 20000
+local EXTREME_FAR = 100000
+local EDGE_MARGIN = 15
+local EDGE_MIN_SAMPLES = 25
+local BARRIER_NAMES = {"barrier", "border", "boundary"}
+local BARRIER_DIST = 6
+local TRAIL_TIME = 5
+local TRAIL_STEP = 0.2
+local TRAIL_BEFORE = 0.6
+local TRAIL_AVOID = 10
+local ALERT_TIME = 10
+local ALERT_LOCK_MULT = 2
+
+local BETA_RANGE = 45
+local BETA_STEP = 14
+local BETA_STEP_URGENT = 18
+local BETA_SPEED = 200
+local BETA_COOLDOWN = 0.05
+local BETA_KEEP_DIST = 16
+local BETA_THREAT_TIME = 1.0
+local BETA_SPIN = 60
+local BETA_TP_JUMP = 30
+local BETA_TP_RANGE = 25
+local BETA_CHEATER_KEEP = 35
+local BETA_CLOSING = 60
+
+local LOOPBRING_RADIUS = 30
+local LOOPBRING_JUMP_LIMIT = 25
+local LOOPBRING_WINDOW = 1.5
+local LOOPBRING_HITS = 3
+local LOOPBRING_VEL = 250
+
+local CHEATER_MEMORY = 120
+local DET_TP_DIST = 50
+local DET_TP_COUNT = 3
+local DET_TP_WINDOW = 20
+local DET_TPHIT_FAR = 70
+local DET_FLY_TIME = 2.5
+local DET_FLY_HEIGHT = 12
+local DET_SPEED = 90
+local DET_SPEED_TIME = 0.6
+local CHEAT_JUMP = 70
+local CHEAT_SPIN = 80
+local CHEAT_SPEED = 300
+
+local BLAME_RADIUS = 35
+local BLAME_MARGIN = 4
+local BLAME_COOLDOWN = 1.0
+local SCORE_SHOW_MIN = 2
+local SUSPECT_DECAY = 60
+
+local REJOIN_DELAY = 0.05
+local REJOIN_RETRY = 2
+local REJOIN_TRIES = 6
+local REJOIN_ARM = 5
+local SHIELD_FILE = "Muha_v3.lua"
+local QUEUE_SCRIPTS = {}
+
+local HOTKEY = Enum.KeyCode.M
+local ATTACK_KEY = Enum.KeyCode.X
+local PAUSE_KEY = Enum.KeyCode.Z
+local PANEL_KEY = Enum.KeyCode.P
+local REJOIN_KEY = Enum.KeyCode.K
+local LOG_KEY = Enum.KeyCode.L
+local THREATS_KEY = Enum.KeyCode.T
+local ANTIHIT_KEY = Enum.KeyCode.H
+
+local BG = Color3.fromRGB(8, 8, 10)
+local BORDER = Color3.fromRGB(60, 60, 66)
+local TXT = Color3.fromRGB(230, 230, 230)
+local MUTED = Color3.fromRGB(150, 150, 155)
+local RED = Color3.fromRGB(210, 60, 70)
+local YELLOW = Color3.fromRGB(220, 200, 60)
+local BLUE = Color3.fromRGB(70, 140, 235)
+local GREEN = Color3.fromRGB(70, 180, 100)
+local ORANGE = Color3.fromRGB(220, 150, 40)
+local GRAY = Color3.fromRGB(50, 50, 56)
+
+local okMain, errMain = xpcall(function()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
+
+local lp = Players.LocalPlayer
+while not lp do task.wait() lp = Players.LocalPlayer end
+
+local function step(name) print("[Muha] step:", name) end
+
+local pingF = 1
+local function pingFactor() return pingF end
+task.spawn(function()
+    while true do
+        local ok, p = pcall(function() return lp:GetNetworkPing() end)
+        local ms = (ok and typeof(p) == "number") and (p * 1000) or 0
+        pingF = math.clamp(1 + ms / 400, 1, 2.2)
+        task.wait(0.5)
+    end
+end)
+
+local state = {
+    on = false, attack = false, gui = true, movers = true,
+    fling = true, rejoin = true, invis = true, invismode = false, antihit = false, deathlock = false, safe = false, flymode = false,
+}
+
+local char, hrp, hum, lastPos
+local jumps, hist = {}, {}
+local lastSample = 0
+local lockUntil, lockCF = 0, nil
+local safeCF, safeT = nil, 0
+local graceUntil, pauseUntil = 0, 0
+local danger, near = false, false
+local allowTP = false
+local ownMoveAt = 0
+local lastPrint = 0
+local ownSet = setmetatable({}, {__mode = "k"})
+local startTime = tick()
+local suspects = {}
+local liveFling = {}
+local lastFlingLog = 0
+local awayFlag = false
+local deathPending, lowHpFlag = false, false
+local respawnUntil = 0
+local trail, lastTrail = {}, 0
+local spawnT = 0
+local prevSafeCF = nil
+local spawnCF = nil
+local antiHitLast = {t = 0, why = ""}
+local tpTotal, tpUnknown = 0, 0
+local onMyDamage = nil
+local alertUntil = 0
+
+local internalMove = false
+local function setCF(part, cf)
+    internalMove = true
+    pcall(function() part.CFrame = cf end)
+    internalMove = false
+end
+
+local events = {}
+local logDirty = false
+
+local KEY_EVENTS = {"DISCONNECTED", "died", "blocked", "FAR", "carried", "loopbring", "LOOPBRING", "foreign", "vertical", "physics"}
+
+local function persist(line)
+    pcall(function()
+        if appendfile then
+            appendfile("Muha_events.txt", os.date("%H:%M:%S ") .. line .. "\n")
+        end
+    end)
+end
+
+local function logEv(s)
+    local line = string.format("[%.1f] %s", tick() - startTime, s)
+    events[#events + 1] = line
+    if #events > 60 then table.remove(events, 1) end
+    logDirty = true
+    for _, pat in ipairs(KEY_EVENTS) do
+        if s:find(pat, 1, true) then persist(line) break end
+    end
+end
+
+local function inAlert() return tick() < alertUntil end
+local function raiseAlert(why)
+    local was = inAlert()
+    alertUntil = tick() + ALERT_TIME
+    if not was then logEv("ALERT on: " .. tostring(why)) end
+end
+
+local function flushLogNow()
+    logDirty = false
+    pcall(function()
+        if writefile then
+            writefile("Muha_log.txt", "Muha log\n" .. table.concat(events, "\n"))
+        end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(2)
+        if logDirty then flushLogNow() end
+    end
+end)
+
+local function dumpLog(why)
+    warn("[Muha] " .. why .. "\n" .. (#events > 0 and table.concat(events, "\n") or "(no events)"))
+end
+
+local applyBody, doRejoin, resetTracking, refreshThreats, setOn, setAttack, isFlying
+local lastOwnCF = 0
+local flyClaimUntil = 0
+local ownFlyAt = 0
+
+local function ownWindow()
+    return state.attack and ATTACK_OWN_WINDOW or OWN_MOVE_WINDOW
+end
+
+local function isOwn(o)
+    local x = o
+    while x do
+        if ownSet[x] then return true end
+        x = x.Parent
+    end
+    return false
+end
+
+local function cleanOn()
+    return state.on and not state.attack
+end
+
+local function nearestTo(pos, radius, margin)
+    if not pos then return nil end
+    local best, bestD, secondD = nil, math.huge, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and p.Character then
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            if r then
+                local d = (r.Position - pos).Magnitude
+                if d < bestD then
+                    secondD = bestD
+                    best, bestD = p, d
+                elseif d < secondD then
+                    secondD = d
+                end
+            end
+        end
+    end
+    if best and bestD <= radius and secondD - bestD >= margin then
+        return best
+    end
+    return nil
+end
+
+-- Только два типа угроз:
+--   loop  (ЖЁЛТЫЙ) — притягивает тебя к себе / телепортирует к тебе
+--   fling (СИНИЙ)  — физически выкидывает
+local KIND_MAP = {tp = "loop", loop = "loop", kick = "fling", fling = "fling"}
+local SCORE_KEY = {loop = "loopScore", fling = "flingScore"}
+local KIND_LABEL = {loop = "LOOPBRING", fling = "FLING"}
+local blameAtPer = {}
+
+local function getRec(p)
+    local rec = suspects[p.UserId]
+    if not rec then
+        rec = {name = p.Name, displayName = p.DisplayName, loopScore = 0, flingScore = 0, lastSeen = tick()}
+        suspects[p.UserId] = rec
+    end
+    rec.name = p.Name
+    rec.displayName = p.DisplayName
+    return rec
+end
+
+local function recScore(rec)
+    return rec and (rec.loopScore + rec.flingScore) or 0
+end
+local function isKnownCheater(rec)
+    return rec ~= nil and (rec.known == true or recScore(rec) >= SCORE_SHOW_MIN)
+end
+
+local function blameWho(kind, target)
+    if not target or target == lp then return false end
+    kind = KIND_MAP[kind]
+    if not kind then return false end
+    local now = tick()
+    local ck = target.UserId .. kind
+    if now - (blameAtPer[ck] or 0) < BLAME_COOLDOWN then return true end
+    blameAtPer[ck] = now
+
+    local rec = getRec(target)
+    local key = SCORE_KEY[kind]
+    rec[key] = rec[key] + 1
+    rec.known = true
+    rec.lastSeen = now
+    if kind == "loop" then raiseAlert("loopbring by " .. target.Name) end
+    logEv(string.format("%s: %s (@%s)", KIND_LABEL[kind], target.DisplayName, target.Name))
+    if refreshThreats then pcall(refreshThreats) end
+    return true
+end
+
+local lastTpCount = 0
+local function countTP(kind, who)
+    local now = tick()
+    if now - lastTpCount < 0.4 then
+        if who then blameWho("tp", who) end
+        return
+    end
+    lastTpCount = now
+    tpTotal = tpTotal + 1
+    if who then
+        blameWho("tp", who)
+    else
+        tpUnknown = tpUnknown + 1
+        logEv("TP attempt: culprit unknown")
+    end
+end
+
+local function flaggedNear(pos, radius)
+    for _, p in ipairs(Players:GetPlayers()) do
+        local rec = p ~= lp and suspects[p.UserId]
+        if rec and recScore(rec) >= SCORE_SHOW_MIN then
+            local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if r and (r.Position - pos).Magnitude <= radius then return p end
+        end
+    end
+    return nil
+end
+
+local function pushTrail(now, cf)
+    if now - lastTrail < TRAIL_STEP then return end
+    lastTrail = now
+    trail[#trail + 1] = {t = now, cf = cf}
+    while #trail > 0 and now - trail[1].t > TRAIL_TIME do table.remove(trail, 1) end
+end
+
+local function pickSafe(beforeT)
+    for i = #trail, 1, -1 do
+        local e = trail[i]
+        if e.t <= beforeT and not flaggedNear(e.cf.Position, TRAIL_AVOID) then
+            return e.cf
+        end
+    end
+    if trail[1] then return trail[1].cf end
+    return safeCF or spawnCF
+end
+
+local function anyPlayerNear(pos, radius)
+    if not pos then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and p.Character then
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            if r and (r.Position - pos).Magnitude <= radius then return p end
+        end
+    end
+    return nil
+end
+
+local function playerWithin(pos, radius)
+    return anyPlayerNear(pos, radius) ~= nil
+end
+
+local function classifyMove(origin, dest, dist)
+    local landed = nearestTo(dest, TP_RADIUS, TP_MARGIN)
+    if landed then
+        local r = landed.Character and landed.Character:FindFirstChild("HumanoidRootPart")
+        if r then
+            local before = (r.Position - origin).Magnitude
+            local after = (r.Position - dest).Magnitude
+            if after <= TP_LAND_DIST and before >= TP_FAR_BEFORE and before - after >= 0.6 * dist then
+                return "tp", landed
+            end
+        end
+    end
+    local from = flaggedNear(origin, BLAME_RADIUS)
+    if from then
+        local r = from.Character and from.Character:FindFirstChild("HumanoidRootPart")
+        if r then
+            local away = (r.Position - dest).Magnitude - (r.Position - origin).Magnitude
+            if away >= 0.6 * dist then return "kick", from end
+        end
+    end
+    return nil
+end
+
+local function findFlinger()
+    if not hrp then return nil end
+    local best, bestScore = nil, 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        local c = p ~= lp and p.Character
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if r and (r.Position - hrp.Position).Magnitude <= FLING_RADIUS then
+            local ang = r.AssemblyAngularVelocity.Magnitude
+            local lin = r.AssemblyLinearVelocity.Magnitude / 6
+            local score = math.max(ang, lin)
+            if score > bestScore then best, bestScore = p, score end
+        end
+    end
+    if bestScore >= 100 then return best end
+    return nil
+end
+
+local function lockHit(origin, dest)
+    local kind, who = classifyMove(origin, dest, (dest - origin).Magnitude)
+    if not who then who = flaggedNear(dest, TP_RADIUS) end
+    countTP(kind, who)
+end
+
+step("settings ready")
+
+----------------------------------------------------------------
+-- DRAWING UI
+----------------------------------------------------------------
+local hasDrawing = false
+pcall(function() hasDrawing = typeof(Drawing) == "table" and typeof(Drawing.new) == "function" end)
+
+local UI_SCALE = 1.0
+local function sc(n) return math.floor(n * UI_SCALE + 0.5) end
+local PANEL_W, HEADER_H = sc(236), sc(34)
+local PAD = sc(10)
+local BTN_MAIN_H, BTN_H, BTN_STEP = sc(36), sc(26), sc(31)
+local BTN_TEXT, TITLE_TEXT = sc(15), sc(17)
+local CIRCLE_R = sc(26)
+local ROW_H, NAME_TEXT, INFO_TEXT, SCORE_TEXT = sc(28), sc(16), sc(12), sc(14)
+local TOGGLES = {
+    {key = "attack", name = "Attack Mode"},
+    {key = "invis",  name = "Invis G Compat"},
+    {key = "invismode", name = "Invis Mode (hold)"},
+    {key = "gui",    name = "GUI Cleaner"},
+    {key = "movers", name = "Foreign Movers"},
+    {key = "fling",  name = "Anti-Fling"},
+    {key = "rejoin", name = "Auto-Rejoin"},
+    {key = "antihit", name = "Anti Hit"},
+    {key = "flymode", name = "Fly Freezy (V)"},
+}
+local PANEL_H = HEADER_H + sc(4) + BTN_MAIN_H + sc(8) + #TOGGLES * BTN_STEP + sc(30) + sc(10)
+
+local panelPos = Vector2.new(400, 160)
+local circlePos = Vector2.new(400, 160)
+local collapsed = false
+local uiVisible = true
+local threatsOpen = false
+local THREATS_W, THREATS_HEADER = sc(520), sc(72)
+local MAX_ROWS = 14
+local threatsShown = 0
+
+local buttons = {}
+local threatsRows = {}
+
+local function pointInRect(p, r)
+    return p.X >= r.x and p.X <= r.x + r.w and p.Y >= r.y and p.Y <= r.y + r.h
+end
+
+local function getPoint(i)
+    if i.UserInputType == Enum.UserInputType.Touch then
+        return Vector2.new(i.Position.X, i.Position.Y) + GuiService:GetGuiInset()
+    end
+    return UIS:GetMouseLocation()
+end
+
+local panelBg, panelBorder, titleText, collapseText
+local circleBg, circleBorder, circleLabel
+local threatsBg, threatsBorder, threatsTitle, threatsLegend, threatsHint, threatsFooter
+
+local okUi, errUi = pcall(function()
+    if not hasDrawing then
+        warn("[Muha] Drawing API not available")
+        return
+    end
+
+    panelBg = Drawing.new("Square")
+    panelBg.Filled = true
+    panelBg.Color = BG
+    panelBg.Size = Vector2.new(PANEL_W, PANEL_H)
+    panelBg.ZIndex = 1
+
+    panelBorder = Drawing.new("Square")
+    panelBorder.Filled = false
+    panelBorder.Thickness = 1
+    panelBorder.Color = BORDER
+    panelBorder.Size = Vector2.new(PANEL_W, PANEL_H)
+    panelBorder.ZIndex = 2
+
+    titleText = Drawing.new("Text")
+    titleText.Text = "Muha"
+    titleText.Size = TITLE_TEXT
+    titleText.Color = TXT
+    titleText.Outline = true
+    titleText.Font = 2
+    titleText.ZIndex = 3
+
+    collapseText = Drawing.new("Text")
+    collapseText.Text = "-"
+    collapseText.Size = sc(20)
+    collapseText.Color = MUTED
+    collapseText.Outline = true
+    collapseText.Visible = false
+    collapseText.ZIndex = 3
+
+    circleBg = Drawing.new("Circle")
+    circleBg.Filled = true
+    circleBg.Radius = CIRCLE_R
+    circleBg.Color = BG
+    circleBg.Visible = false
+    circleBg.ZIndex = 1
+
+    circleBorder = Drawing.new("Circle")
+    circleBorder.Filled = false
+    circleBorder.Thickness = 1
+    circleBorder.Radius = CIRCLE_R
+    circleBorder.Color = BORDER
+    circleBorder.Visible = false
+    circleBorder.ZIndex = 2
+
+    circleLabel = Drawing.new("Text")
+    circleLabel.Text = "MU"
+    circleLabel.Size = sc(15)
+    circleLabel.Font = 2
+    circleLabel.Color = TXT
+    circleLabel.Center = true
+    circleLabel.Outline = true
+    circleLabel.Visible = false
+    circleLabel.ZIndex = 3
+
+    threatsBg = Drawing.new("Square")
+    threatsBg.Filled = true
+    threatsBg.Color = BG
+    threatsBg.Size = Vector2.new(THREATS_W, 100)
+    threatsBg.Visible = false
+    threatsBg.ZIndex = 1
+
+    threatsBorder = Drawing.new("Square")
+    threatsBorder.Filled = false
+    threatsBorder.Thickness = 1
+    threatsBorder.Color = BORDER
+    threatsBorder.Size = Vector2.new(THREATS_W, 100)
+    threatsBorder.Visible = false
+    threatsBorder.ZIndex = 2
+
+    threatsTitle = Drawing.new("Text")
+    threatsTitle.Text = "Threats"
+    threatsTitle.Size = sc(17)
+    threatsTitle.Font = 2
+    threatsTitle.Color = TXT
+    threatsTitle.Outline = true
+    threatsTitle.Visible = false
+    threatsTitle.ZIndex = 3
+
+    threatsLegend = Drawing.new("Text")
+    threatsLegend.Text = "yellow = teleports you   blue = FLING"
+    threatsLegend.Size = sc(13)
+    threatsLegend.Font = 2
+    threatsLegend.Color = MUTED
+    threatsLegend.Visible = false
+    threatsLegend.ZIndex = 3
+
+    threatsHint = Drawing.new("Text")
+    threatsHint.Text = "Name | @user | dist | TP  FL"
+    threatsHint.Size = sc(12)
+    threatsHint.Font = 2
+    threatsHint.Color = MUTED
+    threatsHint.Visible = false
+    threatsHint.ZIndex = 3
+
+    threatsFooter = Drawing.new("Text")
+    threatsFooter.Text = ""
+    threatsFooter.Size = sc(13)
+    threatsFooter.Font = 2
+    threatsFooter.Color = MUTED
+    threatsFooter.Visible = false
+    threatsFooter.ZIndex = 3
+
+    local function addButton(relY, relH, name)
+        local bg = Drawing.new("Square")
+        bg.Filled = true
+        bg.Color = GRAY
+        bg.Size = Vector2.new(PANEL_W - 16, relH)
+        bg.ZIndex = 2
+        local lbl = Drawing.new("Text")
+        lbl.Text = ""
+        lbl.Font = 2
+        lbl.Size = BTN_TEXT
+        lbl.Color = TXT
+        lbl.Center = true
+        lbl.Outline = true
+        lbl.ZIndex = 3
+        buttons[#buttons + 1] = {rel = {x = 8, y = relY, w = PANEL_W - 16, h = relH}, bg = bg, label = lbl, name = name}
+    end
+
+    local y = HEADER_H + sc(4)
+    addButton(y, BTN_MAIN_H, "main")
+    y = y + BTN_MAIN_H + sc(8)
+    for _, t in ipairs(TOGGLES) do
+        addButton(y, BTN_H, t.key)
+        y = y + BTN_STEP
+    end
+    addButton(y, sc(30), "threats")
+end)
+if not okUi then warn("[Muha] DRAWING UI FAILED:", errUi) end
+step("drawing ui: " .. tostring(okUi))
+
+local function findBtn(name)
+    for _, b in ipairs(buttons) do
+        if b.name == name then return b end
+    end
+end
+
+local sinkPanel, sinkThreats, sinkCircle
+pcall(function()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "Muha_Sink"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 2147483647
+
+    local parent
+    if typeof(gethui) == "function" then
+        local ok, r = pcall(gethui)
+        if ok and typeof(r) == "Instance" then parent = r end
+    end
+    if not parent then parent = game:GetService("CoreGui") end
+    local okParent = pcall(function() gui.Parent = parent end)
+    if not okParent or not gui.Parent then
+        gui.Parent = lp:WaitForChild("PlayerGui")
+    end
+    ownSet[gui] = true
+
+    local function mk(name)
+        local f = Instance.new("Frame")
+        f.Name = name
+        f.BackgroundTransparency = 1
+        f.BorderSizePixel = 0
+        f.Active = true
+        f.Visible = false
+      
